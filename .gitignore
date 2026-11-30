@@ -1,0 +1,7 @@
+.venv/
+.webwuma_data/
+output/
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
