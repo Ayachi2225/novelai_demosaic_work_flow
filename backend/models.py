@@ -30,6 +30,9 @@ class AppSettings(BaseModel):
     default_mask_shape: MaskShape = "ellipse"
     default_feather_px: int = Field(default=16, ge=0, le=120)
     output_root: str = "./output"
+    bg_image_enabled: bool = False
+    bg_opacity: float = Field(default=0.35, ge=0.0, le=1.0)
+    bg_blur_px: int = Field(default=4, ge=0, le=30)
 
 
 class CandidateItem(BaseModel):

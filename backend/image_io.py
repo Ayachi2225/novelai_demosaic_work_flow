@@ -159,8 +159,5 @@ def preview_asset(path: Path) -> Tuple[Path, str]:
 
 
 def export_rel_path(rel_path: str) -> Path:
-    """Output path for an image, adding .png to extensionless sources."""
-    path = Path(rel_path)
-    if not path.suffix:
-        path = path.with_name(path.name + ".png")
-    return path
+    """Output path for an image, strictly preserving the original filename (including extensionless files)."""
+    return Path(rel_path)

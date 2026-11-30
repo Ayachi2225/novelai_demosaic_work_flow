@@ -345,8 +345,9 @@ def save_in_original_format(
     exif_bytes = None
     orig_format = None
     try:
+        sniffed = image_io.sniff_format(image_io._read_magic(Path(original_path)))
         with image_io.open_image(original_path) as orig:
-            orig_format = orig.format
+            orig_format = (orig.format or sniffed or "").upper() or None
             icc_profile = orig.info.get("icc_profile")
             exif_bytes = orig.info.get("exif")
     except Exception:
@@ -356,21 +357,24 @@ def save_in_original_format(
     if icc_profile:
         save_kwargs["icc_profile"] = icc_profile
 
-    # Choose output format from the destination extension. Extensionless
-    # sources (e.g. CompressedBG) are exported as PNG.
-    if ext in (".jpg", ".jpeg"):
+    # Resolve target format: prefer destination extension when present,
+    # otherwise fall back to the original sniffed/detected format (keeping
+    # extensionless filenames intact for repacking).
+    if ext in (".jpg", ".jpeg") or (not ext and orig_format == "JPEG"):
         rgb = composited.convert("RGB")
         if exif_bytes and orig_format == "JPEG":
             save_kwargs["exif"] = exif_bytes
         rgb.save(dest_path, format="JPEG", quality=95, subsampling=0, **save_kwargs)
-    elif ext == ".webp":
+    elif ext == ".webp" or (not ext and orig_format == "WEBP"):
         if exif_bytes and orig_format == "WEBP":
             save_kwargs["exif"] = exif_bytes
         composited.save(dest_path, format="WEBP", quality=95, method=4, **save_kwargs)
-    elif ext == ".bmp":
+    elif ext == ".bmp" or (not ext and orig_format == "BMP"):
         composited.convert("RGB").save(dest_path, format="BMP")
-    elif ext in (".tif", ".tiff"):
+    elif ext in (".tif", ".tiff") or (not ext and orig_format == "TIFF"):
         composited.save(dest_path, format="TIFF", **save_kwargs)
+    elif ext == ".gif" or (not ext and orig_format == "GIF"):
+        composited.save(dest_path, format="GIF")
     else:
-        # Default PNG (lossless, preserves RGBA if present)
+        # Default PNG (lossless, preserves RGBA if present; also used for CBG)
         composited.save(dest_path, format="PNG", **save_kwargs)

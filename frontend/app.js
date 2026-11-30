@@ -115,6 +115,39 @@
     $("#gen-num-candidates").value = state.settings.default_num_candidates;
     $("#gen-defry").value = state.settings.default_defry;
     $("#gen-prompt").value = state.settings.default_prompt;
+    applyBackgroundFromSettings();
+  }
+
+  function applyBackgroundFromSettings(cacheBust = false) {
+    if (!state.settings) return;
+    const enabled = !!state.settings.bg_image_enabled;
+    const opacity =
+      typeof state.settings.bg_opacity === "number"
+        ? state.settings.bg_opacity
+        : 0.35;
+    const blurPx =
+      typeof state.settings.bg_blur_px === "number"
+        ? state.settings.bg_blur_px
+        : 4;
+
+    const bgEl = $("#bg-layer");
+    document.documentElement.style.setProperty("--bg-opacity", String(opacity));
+    document.documentElement.style.setProperty("--bg-blur", `${blurPx}px`);
+    $("#bg-opacity-slider").value = Math.round(opacity * 100);
+    $("#bg-opacity-val").textContent = `${Math.round(opacity * 100)}%`;
+    $("#bg-blur-slider").value = blurPx;
+    $("#bg-blur-val").textContent = `${blurPx} px`;
+
+    if (enabled) {
+      const url = `/api/background?t=${cacheBust ? Date.now() : "1"}`;
+      bgEl.style.backgroundImage = `url("${url}")`;
+      bgEl.classList.remove("hidden");
+      document.body.classList.add("has-custom-bg");
+    } else {
+      bgEl.style.backgroundImage = "";
+      bgEl.classList.add("hidden");
+      document.body.classList.remove("has-custom-bg");
+    }
   }
 
   async function loadRecentProjects() {
@@ -1094,17 +1127,96 @@
     `;
   }
 
+  let jobPillDismissedId = null;
+
+  function openJobDrawer() {
+    $("#bg-popover").classList.add("hidden");
+    $("#job-drawer").classList.remove("hidden");
+  }
+
+  function showImmediateJobError(errMsg) {
+    const fakeJob = {
+      job_id: "err_" + Date.now(),
+      running: false,
+      cancelled: false,
+      total_tasks: 1,
+      completed_tasks: 0,
+      failed_tasks: 1,
+      current_label: "启动生成失败",
+      errors: [errMsg],
+    };
+    jobPillDismissedId = null;
+    updateProgressBox(fakeJob);
+    renderJobPill(fakeJob);
+    openJobDrawer();
+  }
+
+  function renderJobPill(job) {
+    const pill = $("#job-pill");
+    const icon = $("#job-pill-icon");
+    const text = $("#job-pill-text");
+    const cancelMini = $("#btn-cancel-job-mini");
+    const dismissMini = $("#btn-dismiss-job-pill");
+
+    pill.classList.remove("is-error", "is-done");
+
+    if (job.running) {
+      pill.classList.remove("hidden");
+      icon.className = "spinner";
+      icon.textContent = "";
+      text.textContent = `${job.completed_tasks}/${job.total_tasks} · ${job.current_label}`;
+      cancelMini.classList.remove("hidden");
+      dismissMini.classList.add("hidden");
+      return;
+    }
+
+    if (!job.total_tasks || jobPillDismissedId === job.job_id) {
+      pill.classList.add("hidden");
+      return;
+    }
+
+    pill.classList.remove("hidden");
+    cancelMini.classList.add("hidden");
+    dismissMini.classList.remove("hidden");
+
+    if (job.failed_tasks > 0 || (job.errors && job.errors.length > 0)) {
+      pill.classList.add("is-error");
+      icon.className = "";
+      icon.textContent = "⚠";
+      text.textContent = `失败 ${job.failed_tasks} / 成功 ${job.completed_tasks} · 查看报错`;
+    } else if (job.cancelled) {
+      icon.className = "";
+      icon.textContent = "■";
+      text.textContent = `已取消 (${job.completed_tasks}/${job.total_tasks})`;
+    } else {
+      pill.classList.add("is-done");
+      icon.className = "";
+      icon.textContent = "✓";
+      text.textContent = `生成完成 ${job.completed_tasks}/${job.total_tasks}`;
+    }
+  }
+
   async function triggerGeneration(payload) {
     if (!state.project) return;
     try {
-      await api(`/api/projects/${state.project.id}/generate`, {
+      const job = await api(`/api/projects/${state.project.id}/generate`, {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      showToast("已开始调用 NovelAI Colorize 生成...");
+      jobPillDismissedId = null;
+      showToast("已开始调用 Colorize 生成...");
+      // When triggered outside Stage 2 (e.g. Annotate / Review), auto-open floating progress drawer
+      if (state.stage !== "generate") {
+        openJobDrawer();
+      }
+      if (job) {
+        updateProgressBox(job);
+        renderJobPill(job);
+      }
       pollJobStatus();
     } catch (e) {
-      showToast(e.message, 4000);
+      showToast(e.message, 4500);
+      showImmediateJobError(e.message);
     }
   }
 
@@ -1112,16 +1224,15 @@
     clearTimeout(state.jobPollTimer);
     try {
       const job = await api("/api/jobs/current");
-      const pill = $("#job-pill");
       const box = $("#gen-progress-box");
 
       if (job.running) {
         state.lastJobRunning = true;
-        pill.classList.remove("hidden");
-        $("#job-pill-text").textContent = `${job.completed_tasks}/${job.total_tasks} · ${job.current_label}`;
+        jobPillDismissedId = null;
         $("#btn-cancel-batch-gen").classList.remove("hidden");
         box.classList.remove("hidden");
         updateProgressBox(job);
+        renderJobPill(job);
 
         // Periodically refresh project so newly generated candidates appear live
         if (state.project) {
@@ -1130,12 +1241,13 @@
         }
         state.jobPollTimer = setTimeout(pollJobStatus, 1800);
       } else {
-        pill.classList.add("hidden");
         $("#btn-cancel-batch-gen").classList.add("hidden");
         if (job.total_tasks > 0) {
           box.classList.remove("hidden");
           updateProgressBox(job);
         }
+        renderJobPill(job);
+
         if (state.lastJobRunning) {
           state.lastJobRunning = false;
           if (state.project) {
@@ -1143,11 +1255,19 @@
             setProject(proj, true);
             if (state.stage === "review") refreshCompositePreview();
           }
-          showToast(
-            job.cancelled
-              ? "生成任务已取消"
-              : `生成完成：成功 ${job.completed_tasks}，失败 ${job.failed_tasks}`
-          );
+          if (job.failed_tasks > 0 || (job.errors && job.errors.length > 0)) {
+            openJobDrawer();
+            showToast(
+              `生成结束：成功 ${job.completed_tasks}，失败 ${job.failed_tasks}（请查看右上角报错详情）`,
+              5000
+            );
+          } else {
+            showToast(
+              job.cancelled
+                ? "生成任务已取消"
+                : `生成完成：成功 ${job.completed_tasks} 张`
+            );
+          }
         }
       }
     } catch (_) {}
@@ -1158,16 +1278,49 @@
       job.total_tasks > 0
         ? Math.round(((job.completed_tasks + job.failed_tasks) / job.total_tasks) * 100)
         : 0;
-    $("#gen-progress-label").textContent = job.current_label || "";
-    $("#gen-progress-ratio").textContent = `${job.completed_tasks} 成功 / ${job.failed_tasks} 失败 (共 ${job.total_tasks})`;
+    const labelText = job.current_label || "";
+    const ratioText = `${job.completed_tasks} 成功 / ${job.failed_tasks} 失败 (共 ${job.total_tasks})`;
+
+    // Stage 2 progress box
+    $("#gen-progress-label").textContent = labelText;
+    $("#gen-progress-ratio").textContent = ratioText;
     $("#gen-progress-fill").style.width = `${pct}%`;
 
-    const errEl = $("#gen-errors");
-    if (job.errors && job.errors.length) {
-      errEl.classList.remove("hidden");
-      errEl.innerHTML = job.errors.map((e) => `<div>• ${escapeHtml(e)}</div>`).join("");
+    // Global floating drawer
+    $("#drawer-progress-label").textContent = labelText;
+    $("#drawer-progress-ratio").textContent = ratioText;
+    $("#drawer-progress-fill").style.width = `${pct}%`;
+    $("#btn-cancel-job-drawer").classList.toggle("hidden", !job.running);
+
+    const badge = $("#job-drawer-badge");
+    if (job.running) {
+      badge.className = "status-pill st-annotated";
+      badge.textContent = "运行中";
+    } else if (job.failed_tasks > 0 || (job.errors && job.errors.length > 0)) {
+      badge.className = "status-pill st-needs_review";
+      badge.textContent = job.completed_tasks > 0 ? "部分失败" : "执行失败";
+    } else if (job.cancelled) {
+      badge.className = "status-pill st-skipped";
+      badge.textContent = "已取消";
     } else {
-      errEl.classList.add("hidden");
+      badge.className = "status-pill st-approved";
+      badge.textContent = "已完成";
+    }
+
+    const errHtml =
+      job.errors && job.errors.length
+        ? job.errors.map((e) => `<div>• ${escapeHtml(e)}</div>`).join("")
+        : "";
+
+    for (const sel of ["#gen-errors", "#drawer-errors"]) {
+      const errEl = $(sel);
+      if (errHtml) {
+        errEl.classList.remove("hidden");
+        errEl.innerHTML = errHtml;
+      } else {
+        errEl.classList.add("hidden");
+        errEl.innerHTML = "";
+      }
     }
   }
 
@@ -1453,12 +1606,108 @@
         append: true,
       });
     });
-    const cancelJob = async () => {
+    const cancelJob = async (ev) => {
+      if (ev) ev.stopPropagation();
       await api("/api/jobs/cancel", { method: "POST" });
       showToast("正在取消任务...");
     };
     $("#btn-cancel-batch-gen").addEventListener("click", cancelJob);
     $("#btn-cancel-job-mini").addEventListener("click", cancelJob);
+    $("#btn-cancel-job-drawer").addEventListener("click", cancelJob);
+
+    // Floating Job Drawer toggle & dismiss
+    $("#job-pill").addEventListener("click", () => {
+      const drawer = $("#job-drawer");
+      if (drawer.classList.contains("hidden")) {
+        openJobDrawer();
+      } else {
+        drawer.classList.add("hidden");
+      }
+    });
+    $("#btn-close-job-drawer").addEventListener("click", () => {
+      $("#job-drawer").classList.add("hidden");
+    });
+    $("#btn-dismiss-job-pill").addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      try {
+        const job = await api("/api/jobs/current");
+        jobPillDismissedId = job.job_id || "dismissed";
+      } catch (_) {
+        jobPillDismissedId = "dismissed";
+      }
+      $("#job-pill").classList.add("hidden");
+      $("#job-drawer").classList.add("hidden");
+    });
+
+    // Custom Background Popover & Controls
+    $("#btn-bg-settings").addEventListener("click", () => {
+      $("#job-drawer").classList.add("hidden");
+      $("#bg-popover").classList.toggle("hidden");
+    });
+    $("#btn-close-bg-popover").addEventListener("click", () => {
+      $("#bg-popover").classList.add("hidden");
+    });
+    $("#btn-upload-bg").addEventListener("click", () => {
+      $("#bg-file-input").click();
+    });
+    $("#bg-file-input").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const res = await fetch("/api/background", { method: "POST", body: fd });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.detail || "上传背景失败");
+        }
+        state.settings.bg_image_enabled = true;
+        applyBackgroundFromSettings(true);
+        showToast("已应用自定义背景");
+      } catch (err) {
+        showToast(err.message, 4000);
+      } finally {
+        e.target.value = "";
+      }
+    });
+    $("#btn-clear-bg").addEventListener("click", async () => {
+      try {
+        await api("/api/background", { method: "DELETE" });
+        state.settings.bg_image_enabled = false;
+        applyBackgroundFromSettings(false);
+        showToast("已清除自定义背景");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    let bgSaveTimer = null;
+    const persistBgSettings = () => {
+      clearTimeout(bgSaveTimer);
+      bgSaveTimer = setTimeout(async () => {
+        if (!state.settings) return;
+        try {
+          await api("/api/settings", {
+            method: "PUT",
+            body: JSON.stringify(state.settings),
+          });
+        } catch (_) {}
+      }, 250);
+    };
+    $("#bg-opacity-slider").addEventListener("input", (e) => {
+      const pct = parseInt(e.target.value, 10);
+      $("#bg-opacity-val").textContent = `${pct}%`;
+      if (state.settings) state.settings.bg_opacity = pct / 100;
+      document.documentElement.style.setProperty("--bg-opacity", String(pct / 100));
+      persistBgSettings();
+    });
+    $("#bg-blur-slider").addEventListener("input", (e) => {
+      const px = parseInt(e.target.value, 10);
+      $("#bg-blur-val").textContent = `${px} px`;
+      if (state.settings) state.settings.bg_blur_px = px;
+      document.documentElement.style.setProperty("--bg-blur", `${px}px`);
+      persistBgSettings();
+    });
 
     // Stage 3 Compare Mode
     $$("#compare-mode-seg .seg-btn").forEach((btn) =>

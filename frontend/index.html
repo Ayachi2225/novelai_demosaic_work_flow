@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <div id="bg-layer" class="bg-layer hidden"></div>
   <div id="app">
     <!-- Top Bar -->
     <header class="topbar">
@@ -40,14 +41,72 @@
       </nav>
 
       <div class="topbar-right">
-        <div id="job-pill" class="job-pill hidden">
-          <span class="spinner"></span>
+        <div id="job-pill" class="job-pill hidden" title="点击展开/收起任务进度与日志">
+          <span id="job-pill-icon" class="spinner"></span>
           <span id="job-pill-text">生成中...</span>
           <button id="btn-cancel-job-mini" class="btn-icon" title="取消任务">✕</button>
+          <button id="btn-dismiss-job-pill" class="btn-icon hidden" title="隐藏提示">✕</button>
         </div>
+        <button id="btn-bg-settings" class="btn btn-ghost btn-sm" title="自定义页面背景与透明度">🎨 背景</button>
         <button id="btn-settings" class="btn btn-ghost btn-sm">⚙ 设置</button>
       </div>
     </header>
+
+    <!-- Floating Global Job Progress & Error Drawer -->
+    <div id="job-drawer" class="floating-panel job-drawer hidden">
+      <div class="floating-header">
+        <div class="floating-title">
+          <span id="job-drawer-badge" class="status-pill st-annotated">运行中</span>
+          <span>生成任务进度</span>
+        </div>
+        <div class="floating-actions">
+          <button id="btn-cancel-job-drawer" class="btn btn-danger btn-sm hidden">取消任务</button>
+          <button id="btn-close-job-drawer" class="btn-icon" title="收起">✕</button>
+        </div>
+      </div>
+      <div class="floating-body">
+        <div class="progress-header">
+          <span id="drawer-progress-label">准备中...</span>
+          <span id="drawer-progress-ratio" class="muted-xs">0 / 0</span>
+        </div>
+        <div class="progress-bar">
+          <div id="drawer-progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div id="drawer-errors" class="error-log hidden"></div>
+      </div>
+    </div>
+
+    <!-- Floating Custom Background Popover -->
+    <div id="bg-popover" class="floating-panel bg-popover hidden">
+      <div class="floating-header">
+        <span class="floating-title">🎨 自定义背景与透明度</span>
+        <button id="btn-close-bg-popover" class="btn-icon" title="关闭">✕</button>
+      </div>
+      <div class="floating-body">
+        <div class="form-field">
+          <label>选择本地背景图片（支持 PNG / JPG / WEBP / GIF）</label>
+          <input type="file" id="bg-file-input" accept="image/*" class="hidden" />
+          <div class="action-row tight">
+            <button id="btn-upload-bg" class="btn btn-primary btn-sm" style="flex:1">上传背景图</button>
+            <button id="btn-clear-bg" class="btn btn-danger btn-sm">清除背景</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <div class="label-row">
+            <label>背景显示透明度</label>
+            <span id="bg-opacity-val" class="muted-xs">35%</span>
+          </div>
+          <input type="range" id="bg-opacity-slider" min="0" max="100" value="35" />
+        </div>
+        <div class="form-field">
+          <div class="label-row">
+            <label>背景模糊度（提升文字可读性）</label>
+            <span id="bg-blur-val" class="muted-xs">4 px</span>
+          </div>
+          <input type="range" id="bg-blur-slider" min="0" max="24" value="4" />
+        </div>
+      </div>
+    </div>
 
     <!-- Main Workspace -->
     <div class="workspace">
@@ -181,8 +240,7 @@
           <div class="panel-card wide">
             <h2>4. 无缝合成并批量导出</h2>
             <p class="muted">
-              跳过的无码图片不会导出；正常图片会保持原文件名与格式（PNG / JPG / WEBP 等），
-              无扩展名的 CompressedBG 等特殊格式将输出为同名 PNG。
+              跳过的无码图片不会导出；所有图片均严格保持原文件名（无后缀图片导出后仍保持无后缀，方便直接封包）与原图像格式（PNG / JPG / WEBP 等，CompressedBG 将以无后缀 PNG 数据写出）。
             </p>
             <div class="stats-grid" id="export-stats-grid"></div>
 

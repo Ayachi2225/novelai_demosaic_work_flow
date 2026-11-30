@@ -31,6 +31,57 @@ html, body, #app {
   overflow: hidden;
 }
 
+/* Custom Background Layer & Frosted Glass Mode */
+.bg-layer {
+  position: fixed;
+  inset: -24px;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: var(--bg-opacity, 0.35);
+  filter: blur(var(--bg-blur, 4px));
+  pointer-events: none;
+  transition: opacity 0.12s ease, filter 0.12s ease;
+}
+
+#app {
+  position: relative;
+  z-index: 1;
+}
+
+body.has-custom-bg #app,
+body.has-custom-bg .main-area {
+  background: transparent;
+}
+
+body.has-custom-bg .topbar,
+body.has-custom-bg .sidebar,
+body.has-custom-bg .inspector,
+body.has-custom-bg .canvas-toolbar {
+  background: rgba(20, 24, 34, 0.72);
+  backdrop-filter: blur(12px);
+}
+
+body.has-custom-bg .welcome-card,
+body.has-custom-bg .panel-card,
+body.has-custom-bg .card-block,
+body.has-custom-bg .stat-card,
+body.has-custom-bg .img-item {
+  background: rgba(24, 29, 41, 0.72);
+  backdrop-filter: blur(10px);
+}
+
+body.has-custom-bg .canvas-stage {
+  background-color: rgba(11, 13, 18, 0.42);
+  background-image: none;
+}
+
+body.has-custom-bg .floating-panel {
+  background: rgba(22, 26, 37, 0.88);
+  backdrop-filter: blur(14px);
+}
+
 .hidden { display: none !important; }
 .muted { color: var(--muted); }
 .muted-xs { color: var(--muted); font-size: 11px; }
@@ -146,12 +197,88 @@ html, body, #app {
 .job-pill {
   display: flex;
   align-items: center;
-  gap: 8px;
-  background: rgba(91, 124, 250, 0.15);
-  border: 1px solid rgba(91, 124, 250, 0.4);
+  gap: 7px;
+  background: rgba(91, 124, 250, 0.18);
+  border: 1px solid rgba(91, 124, 250, 0.48);
   padding: 4px 10px;
   border-radius: 99px;
   font-size: 12px;
+  cursor: pointer;
+  max-width: 280px;
+  transition: all 0.15s;
+}
+
+.job-pill:hover {
+  filter: brightness(1.12);
+}
+
+.job-pill.is-error {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+
+.job-pill.is-done {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.48);
+  color: #86efac;
+}
+
+#job-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Floating Panels (Job Drawer & Background Popover) */
+.floating-panel {
+  position: fixed;
+  top: 58px;
+  right: 16px;
+  z-index: 45;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.job-drawer {
+  width: 400px;
+  max-width: calc(100vw - 32px);
+}
+
+.bg-popover {
+  width: 310px;
+  max-width: calc(100vw - 32px);
+}
+
+.floating-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.floating-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.floating-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.floating-body {
+  padding: 12px 14px;
 }
 
 .spinner {

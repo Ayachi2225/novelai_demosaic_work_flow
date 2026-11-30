@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +23,7 @@ from backend.compositor import (
     render_preview_bytes,
     save_in_original_format,
 )
-from backend.config import BASE_DIR, load_settings, save_settings
+from backend.config import BASE_DIR, DATA_DIR, ensure_data_dirs, load_settings, save_settings
 from backend.job_manager import job_manager
 from backend.models import (
     AppSettings,
@@ -102,6 +102,81 @@ def api_get_settings():
 def api_save_settings(settings: AppSettings):
     saved = save_settings(settings)
     return saved.model_dump()
+
+
+# ---------------- Custom Background Image ----------------
+
+def _find_background_file() -> Optional[Path]:
+    ensure_data_dirs()
+    for p in sorted(DATA_DIR.glob("custom_bg.*")):
+        if p.is_file():
+            return p
+    return None
+
+
+@app.get("/api/background")
+def api_get_background():
+    bg = _find_background_file()
+    if not bg:
+        raise HTTPException(status_code=404, detail="未设置自定义背景")
+    asset_path, media_type = image_io.preview_asset(bg)
+    return FileResponse(
+        asset_path,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/background")
+async def api_upload_background(file: UploadFile = File(...)):
+    ensure_data_dirs()
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    if len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="背景图片不能超过 25MB")
+
+    fmt = image_io.sniff_format(raw[:32])
+    if not fmt:
+        raise HTTPException(status_code=400, detail="不支持的图片格式")
+
+    ext_map = {
+        "PNG": ".png",
+        "JPEG": ".jpg",
+        "WEBP": ".webp",
+        "GIF": ".gif",
+        "BMP": ".bmp",
+        "TIFF": ".tiff",
+    }
+    ext = ext_map.get(fmt, ".png")
+
+    for old in DATA_DIR.glob("custom_bg.*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+    dest = DATA_DIR / f"custom_bg{ext}"
+    dest.write_bytes(raw)
+
+    settings = load_settings()
+    settings.bg_image_enabled = True
+    save_settings(settings)
+    return {"ok": True, "bg_image_enabled": True}
+
+
+@app.delete("/api/background")
+def api_delete_background():
+    ensure_data_dirs()
+    for old in DATA_DIR.glob("custom_bg.*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    settings = load_settings()
+    settings.bg_image_enabled = False
+    save_settings(settings)
+    return {"ok": True, "bg_image_enabled": False}
 
 
 # ---------------- Folder Picker & Browser ----------------
