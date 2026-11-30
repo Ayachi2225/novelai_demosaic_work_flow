@@ -163,7 +163,9 @@
     try {
       const data = await api(`/api/browse-dirs?path=${encodeURIComponent(path)}`);
       $("#dir-browser-current").textContent = data.current;
-      $("#input-folder-path").value = data.current;
+      if (path !== "__DRIVES__") {
+        $("#input-folder-path").value = data.current;
+      }
       $("#btn-dir-up").disabled = !data.parent;
       $("#btn-dir-up").dataset.parent = data.parent || "";
 

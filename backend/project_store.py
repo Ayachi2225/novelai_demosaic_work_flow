@@ -118,7 +118,7 @@ def open_or_create_project(
 
     images: List[ImageItem] = []
     for f in files:
-        rel_path = str(f.relative_to(input_path))
+        rel_path = f.relative_to(input_path).as_posix()
         if rel_path in existing_map:
             item = existing_map[rel_path]
             item.abs_path = str(f)

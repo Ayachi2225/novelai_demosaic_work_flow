@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import os
 import platform
+import string
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -105,13 +107,10 @@ def api_save_settings(settings: AppSettings):
 
 @app.get("/api/pick-folder")
 async def api_pick_folder():
-    """Open native macOS folder picker dialog and return selected path."""
-    if platform.system() != "Darwin":
-        raise HTTPException(
-            status_code=501, detail="当前系统不支持原生弹窗，请直接粘贴或浏览文件夹路径"
-        )
+    """Open native OS folder picker dialog (macOS / Windows / Linux) and return selected path."""
+    sys_name = platform.system()
 
-    def _run_osascript() -> str:
+    def _pick_macos() -> str:
         res = subprocess.run(
             [
                 "osascript",
@@ -121,21 +120,89 @@ async def api_pick_folder():
             capture_output=True,
             text=True,
         )
-        if res.returncode != 0:
-            return ""
-        return res.stdout.strip()
+        return res.stdout.strip() if res.returncode == 0 else ""
 
-    chosen = await asyncio.to_thread(_run_osascript)
+    def _pick_tkinter() -> str:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        folder = filedialog.askdirectory(title="选择包含待处理图片的本地文件夹")
+        root.destroy()
+        return folder or ""
+
+    def _pick_windows() -> str:
+        try:
+            return _pick_tkinter()
+        except Exception:
+            ps_script = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                "$f.Description = '选择包含待处理图片的本地文件夹'; "
+                "if ($f.ShowDialog() -eq 'OK') { [Console]::Out.Write($f.SelectedPath) }"
+            )
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+            )
+            return res.stdout.strip() if res.returncode == 0 else ""
+
+    def _pick_linux() -> str:
+        try:
+            res = subprocess.run(
+                ["zenity", "--file-selection", "--directory", "--title=选择图片文件夹"],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0:
+                return res.stdout.strip()
+        except FileNotFoundError:
+            pass
+        try:
+            return _pick_tkinter()
+        except Exception:
+            return ""
+
+    if sys_name == "Darwin":
+        chosen = await asyncio.to_thread(_pick_macos)
+    elif sys_name == "Windows":
+        chosen = await asyncio.to_thread(_pick_windows)
+    else:
+        chosen = await asyncio.to_thread(_pick_linux)
+
     return {"path": chosen}
 
 
 @app.get("/api/browse-dirs")
 def api_browse_dirs(path: str = Query(default="~")):
+    is_win = platform.system() == "Windows"
+
+    if is_win and path == "__DRIVES__":
+        drives: List[Dict[str, str]] = []
+        for letter in string.ascii_uppercase:
+            dp = Path(f"{letter}:\\")
+            if dp.exists():
+                drives.append({"name": f"{letter}:\\", "path": str(dp)})
+        return {"current": "此电脑 (磁盘列表)", "parent": None, "dirs": drives}
+
     target = Path(path).expanduser()
     if not target.exists() or not target.is_dir():
         target = Path.home()
     target = target.resolve()
-    parent = str(target.parent) if target.parent != target else None
+
+    if target.parent != target:
+        parent: Optional[str] = str(target.parent)
+    elif is_win:
+        parent = "__DRIVES__"
+    else:
+        parent = None
+
     subdirs: List[Dict[str, str]] = []
     try:
         for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
@@ -154,8 +221,16 @@ class OpenPathRequest(BaseModel):
 def api_open_output_folder(req: OpenPathRequest):
     p = Path(req.path).expanduser().resolve()
     p.mkdir(parents=True, exist_ok=True)
-    if platform.system() == "Darwin":
+    sys_name = platform.system()
+    if sys_name == "Darwin":
         subprocess.Popen(["open", str(p)])
+    elif sys_name == "Windows":
+        if hasattr(os, "startfile"):
+            os.startfile(str(p))
+        else:
+            subprocess.Popen(["explorer", str(p)])
+    else:
+        subprocess.Popen(["xdg-open", str(p)])
     return {"ok": True, "path": str(p)}
 
 
