@@ -187,11 +187,15 @@
     }
   }
 
-  async function openProjectByPath(inputDir, recursive) {
+  async function openProjectByPath(inputDir, recursive, outputDir) {
     try {
       const proj = await api("/api/projects/open", {
         method: "POST",
-        body: JSON.stringify({ input_dir: inputDir, recursive }),
+        body: JSON.stringify({
+          input_dir: inputDir,
+          recursive,
+          output_dir: outputDir || null,
+        }),
       });
       setProject(proj);
       $("#modal-folder").classList.add("hidden");
@@ -1255,11 +1259,20 @@
         showToast(e.message);
       }
     });
+    $("#btn-pick-input-output").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/pick-folder?purpose=output");
+        if (res.path) $("#input-output-dir").value = res.path;
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
     $("#btn-confirm-open-folder").addEventListener("click", () => {
       const p = $("#input-folder-path").value.trim();
       if (!p) return showToast("请输入或选择文件夹路径");
       const rec = $("#input-folder-recursive").checked;
-      openProjectByPath(p, rec);
+      const out = $("#input-output-dir").value.trim();
+      openProjectByPath(p, rec, out);
     });
 
     // Settings modal
@@ -1280,6 +1293,14 @@
     };
     $("#btn-settings").addEventListener("click", openSettings);
     $("#btn-welcome-settings").addEventListener("click", openSettings);
+    $("#btn-pick-output-root").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/pick-folder?purpose=output");
+        if (res.path) $("#set-output-root").value = res.path;
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
 
     $("#btn-save-settings").addEventListener("click", async () => {
       const payload = {
@@ -1557,6 +1578,14 @@
 
     // Stage 4 Export
     $("#btn-run-export").addEventListener("click", runExport);
+    $("#btn-pick-export-dir").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/pick-folder?purpose=output");
+        if (res.path) $("#export-output-dir").value = res.path;
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
     $("#btn-open-output-finder").addEventListener("click", async () => {
       const p = $("#export-output-dir").value.trim();
       if (!p) return;

@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
+from backend import image_io
 from backend.compositor import (
     composite_image,
     render_preview_bytes,
@@ -106,16 +107,17 @@ def api_save_settings(settings: AppSettings):
 # ---------------- Folder Picker & Browser ----------------
 
 @app.get("/api/pick-folder")
-async def api_pick_folder():
+async def api_pick_folder(purpose: str = Query(default="input")):
     """Open native OS folder picker dialog (macOS / Windows / Linux) and return selected path."""
     sys_name = platform.system()
+    title = "选择输出文件夹" if purpose == "output" else "选择包含待处理图片的本地文件夹"
 
     def _pick_macos() -> str:
         res = subprocess.run(
             [
                 "osascript",
                 "-e",
-                'POSIX path of (choose folder with prompt "选择包含待处理图片的本地文件夹")',
+                f'POSIX path of (choose folder with prompt "{title}")',
             ],
             capture_output=True,
             text=True,
@@ -132,7 +134,7 @@ async def api_pick_folder():
             root.attributes("-topmost", True)
         except Exception:
             pass
-        folder = filedialog.askdirectory(title="选择包含待处理图片的本地文件夹")
+        folder = filedialog.askdirectory(title=title)
         root.destroy()
         return folder or ""
 
@@ -143,7 +145,7 @@ async def api_pick_folder():
             ps_script = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
                 "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                "$f.Description = '选择包含待处理图片的本地文件夹'; "
+                f"$f.Description = '{title}'; "
                 "if ($f.ShowDialog() -eq 'OK') { [Console]::Out.Write($f.SelectedPath) }"
             )
             res = subprocess.run(
@@ -156,7 +158,7 @@ async def api_pick_folder():
     def _pick_linux() -> str:
         try:
             res = subprocess.run(
-                ["zenity", "--file-selection", "--directory", "--title=选择图片文件夹"],
+                ["zenity", "--file-selection", "--directory", f"--title={title}"],
                 capture_output=True,
                 text=True,
             )
@@ -249,6 +251,7 @@ def api_open_project(req: OpenFolderRequest):
             input_dir_str=req.input_dir,
             output_root=req.output_root or settings.output_root,
             recursive=req.recursive,
+            output_dir=req.output_dir,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -270,7 +273,11 @@ def api_get_original(project_id: str, image_id: str):
     p = Path(img.abs_path)
     if not p.exists():
         raise HTTPException(status_code=404, detail="原图文件已被移动或删除")
-    return FileResponse(p)
+    try:
+        asset, media_type = image_io.preview_asset(p)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"无法解码原图: {exc}") from exc
+    return FileResponse(asset, media_type=media_type)
 
 
 @app.get("/api/projects/{project_id}/images/{image_id}/thumb")
@@ -280,11 +287,14 @@ def api_get_thumb(project_id: str, image_id: str, size: int = 220):
     p = Path(img.abs_path)
     if not p.exists():
         raise HTTPException(status_code=404, detail="原图不存在")
-    with Image.open(p) as im:
-        im_copy = im.convert("RGB")
-        im_copy.thumbnail((size, size), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        im_copy.save(buf, format="JPEG", quality=82)
+    try:
+        with image_io.open_image(p) as im:
+            im_copy = im.convert("RGB")
+            im_copy.thumbnail((size, size), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im_copy.save(buf, format="JPEG", quality=82)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"无法解码缩略图: {exc}") from exc
     return Response(
         content=buf.getvalue(),
         media_type="image/jpeg",
@@ -512,10 +522,11 @@ def api_export_project(project_id: str, req: ExportRequest):
             if not applied:
                 unready_count += 1
                 continue
-            dest = out_dir / img.rel_path
+            dest_rel = image_io.export_rel_path(img.rel_path)
+            dest = out_dir / dest_rel
             save_in_original_format(composited, img.abs_path, dest)
             img.exported = True
-            exported_files.append(img.rel_path)
+            exported_files.append(dest_rel.as_posix())
         except Exception as exc:
             errors.append(f"{img.filename}: {exc}")
 

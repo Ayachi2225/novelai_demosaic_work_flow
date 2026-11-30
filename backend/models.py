@@ -100,6 +100,7 @@ class ProjectData(BaseModel):
 class OpenFolderRequest(BaseModel):
     input_dir: str
     output_root: Optional[str] = None
+    output_dir: Optional[str] = None
     recursive: bool = False
 
 

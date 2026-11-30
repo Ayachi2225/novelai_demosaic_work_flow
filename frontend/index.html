@@ -181,7 +181,8 @@
           <div class="panel-card wide">
             <h2>4. 无缝合成并批量导出</h2>
             <p class="muted">
-              跳过的无码图片不会导出；导出文件将严格保持原文件名与原图片格式（PNG / JPG / WEBP 等）。
+              跳过的无码图片不会导出；正常图片会保持原文件名与格式（PNG / JPG / WEBP 等），
+              无扩展名的 CompressedBG 等特殊格式将输出为同名 PNG。
             </p>
             <div class="stats-grid" id="export-stats-grid"></div>
 
@@ -190,6 +191,7 @@
                 <label>输出目录</label>
                 <div class="input-row">
                   <input type="text" id="export-output-dir" />
+                  <button id="btn-pick-export-dir" class="btn btn-ghost">选择文件夹...</button>
                   <button id="btn-open-output-finder" class="btn btn-ghost">打开输出目录</button>
                 </div>
               </div>
@@ -380,6 +382,14 @@
             递归包含子文件夹中的图片
           </label>
         </div>
+        <div class="form-field">
+          <label>输出文件夹（可选）</label>
+          <div class="input-row">
+            <input type="text" id="input-output-dir" placeholder="留空则使用默认导出根目录/输入文件夹名" />
+            <button id="btn-pick-input-output" class="btn btn-ghost">系统选择...</button>
+          </div>
+          <span class="muted-xs">可指定一个精确的输出文件夹；留空时使用「设置 → 默认导出根目录」下以输入文件夹命名的子目录。</span>
+        </div>
         <div class="dir-browser">
           <div class="dir-browser-bar">
             <button id="btn-dir-up" class="btn btn-ghost btn-sm">↑ 上级目录</button>
@@ -451,7 +461,11 @@
         </div>
         <div class="form-field">
           <label>默认导出根目录</label>
-          <input type="text" id="set-output-root" value="./output" />
+          <div class="input-row">
+            <input type="text" id="set-output-root" value="./output" />
+            <button id="btn-pick-output-root" class="btn btn-ghost">系统选择...</button>
+          </div>
+          <span class="muted-xs">导入时未指定输出文件夹时，会在此目录下创建与输入文件夹同名的子目录。</span>
         </div>
         <div class="form-field checkbox-row">
           <label class="checkbox-label">

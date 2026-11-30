@@ -5,8 +5,7 @@ import time
 import uuid
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image
-
+from backend import image_io
 from backend.config import load_settings
 from backend.models import CandidateItem, GenerateRequest, JobStatus
 from backend.novelai_client import NovelAIError, call_colorize
@@ -138,7 +137,7 @@ class JobManager:
 
                 # Load and crop original image once per box
                 try:
-                    with Image.open(img_item.abs_path) as orig:
+                    with image_io.open_image(img_item.abs_path) as orig:
                         x1 = max(0, min(orig.width - 1, box_item.x))
                         y1 = max(0, min(orig.height - 1, box_item.y))
                         x2 = max(x1 + 1, min(orig.width, box_item.x + box_item.w))

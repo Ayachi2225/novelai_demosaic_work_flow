@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from backend import image_io
 from backend.models import BoxItem, ImageItem
 from backend.project_store import candidates_dir, mask_path
 
@@ -227,19 +228,19 @@ def composite_image(
     Composite selected candidates onto the original image.
     Returns (PIL.Image, has_any_applied_candidate).
     """
-    orig_pil = Image.open(image_item.abs_path)
-    orig_mode = orig_pil.mode
-    has_alpha = orig_mode in ("RGBA", "LA") or (
-        orig_mode == "P" and "transparency" in orig_pil.info
-    )
+    with image_io.open_image(image_item.abs_path) as orig_pil:
+        orig_mode = orig_pil.mode
+        has_alpha = orig_mode in ("RGBA", "LA") or (
+            orig_mode == "P" and "transparency" in orig_pil.info
+        )
 
-    if has_alpha:
-        rgba = orig_pil.convert("RGBA")
-        alpha_channel = rgba.getchannel("A")
-        base_rgb = np.asarray(rgba.convert("RGB"), dtype=np.uint8).copy()
-    else:
-        alpha_channel = None
-        base_rgb = np.asarray(orig_pil.convert("RGB"), dtype=np.uint8).copy()
+        if has_alpha:
+            rgba = orig_pil.convert("RGBA")
+            alpha_channel = rgba.getchannel("A")
+            base_rgb = np.asarray(rgba.convert("RGB"), dtype=np.uint8).copy()
+        else:
+            alpha_channel = None
+            base_rgb = np.asarray(orig_pil.convert("RGB"), dtype=np.uint8).copy()
 
     img_h, img_w, _ = base_rgb.shape
     applied = False
@@ -344,7 +345,7 @@ def save_in_original_format(
     exif_bytes = None
     orig_format = None
     try:
-        with Image.open(original_path) as orig:
+        with image_io.open_image(original_path) as orig:
             orig_format = orig.format
             icc_profile = orig.info.get("icc_profile")
             exif_bytes = orig.info.get("exif")
@@ -355,18 +356,20 @@ def save_in_original_format(
     if icc_profile:
         save_kwargs["icc_profile"] = icc_profile
 
-    if ext in (".jpg", ".jpeg") or orig_format == "JPEG":
+    # Choose output format from the destination extension. Extensionless
+    # sources (e.g. CompressedBG) are exported as PNG.
+    if ext in (".jpg", ".jpeg"):
         rgb = composited.convert("RGB")
-        if exif_bytes:
+        if exif_bytes and orig_format == "JPEG":
             save_kwargs["exif"] = exif_bytes
         rgb.save(dest_path, format="JPEG", quality=95, subsampling=0, **save_kwargs)
-    elif ext == ".webp" or orig_format == "WEBP":
-        if exif_bytes:
+    elif ext == ".webp":
+        if exif_bytes and orig_format == "WEBP":
             save_kwargs["exif"] = exif_bytes
         composited.save(dest_path, format="WEBP", quality=95, method=4, **save_kwargs)
-    elif ext == ".bmp" or orig_format == "BMP":
+    elif ext == ".bmp":
         composited.convert("RGB").save(dest_path, format="BMP")
-    elif ext in (".tif", ".tiff") or orig_format == "TIFF":
+    elif ext in (".tif", ".tiff"):
         composited.save(dest_path, format="TIFF", **save_kwargs)
     else:
         # Default PNG (lossless, preserves RGBA if present)

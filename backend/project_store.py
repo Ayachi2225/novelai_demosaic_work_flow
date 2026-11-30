@@ -6,12 +6,11 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from PIL import Image
-
+from backend import image_io
 from backend.config import BASE_DIR, PROJECTS_DIR, ensure_data_dirs
 from backend.models import ImageItem, ProjectData
 
-SUPPORTED_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+SUPPORTED_EXTS = image_io.SUPPORTED_EXTS
 
 
 def project_id_for_dir(input_dir: str) -> str:
@@ -91,10 +90,30 @@ def resolve_output_dir(input_dir: Path, output_root: Optional[str]) -> str:
     return str(root / input_dir.name)
 
 
+def resolve_custom_output_dir(output_dir: str) -> str:
+    """Resolve a user-picked output folder (used as-is, no sub-folder)."""
+    path = Path(output_dir).expanduser()
+    if not path.is_absolute():
+        path = (BASE_DIR / path).resolve()
+    return str(path)
+
+
+def _scan_files(input_path: Path, recursive: bool) -> List[Path]:
+    candidates = input_path.rglob("*") if recursive else input_path.iterdir()
+    files: List[Path] = []
+    for f in sorted(candidates):
+        if not f.is_file() or f.name.startswith("."):
+            continue
+        if image_io.is_supported_image(f):
+            files.append(f)
+    return files
+
+
 def open_or_create_project(
     input_dir_str: str,
     output_root: Optional[str] = None,
     recursive: bool = False,
+    output_dir: Optional[str] = None,
 ) -> ProjectData:
     input_path = Path(input_dir_str).expanduser().resolve()
     if not input_path.exists() or not input_path.is_dir():
@@ -106,15 +125,7 @@ def open_or_create_project(
     if existing:
         existing_map = {img.rel_path: img for img in existing.images}
 
-    files: List[Path] = []
-    if recursive:
-        for f in sorted(input_path.rglob("*")):
-            if f.is_file() and f.suffix.lower() in SUPPORTED_EXTS and not f.name.startswith("."):
-                files.append(f)
-    else:
-        for f in sorted(input_path.iterdir()):
-            if f.is_file() and f.suffix.lower() in SUPPORTED_EXTS and not f.name.startswith("."):
-                files.append(f)
+    files = _scan_files(input_path, recursive)
 
     images: List[ImageItem] = []
     for f in files:
@@ -125,12 +136,10 @@ def open_or_create_project(
             images.append(item)
             continue
 
-        try:
-            with Image.open(f) as im:
-                w, h = im.size
-                fmt = (im.format or f.suffix.lstrip(".")).upper()
-        except Exception:
+        meta = image_io.probe_image(f)
+        if not meta:
             continue
+        fmt, w, h = meta
 
         img_id = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:10]
         images.append(
@@ -146,7 +155,13 @@ def open_or_create_project(
             )
         )
 
-    out_dir = resolve_output_dir(input_path, output_root)
+    if output_dir:
+        out_dir = resolve_custom_output_dir(output_dir)
+    elif existing and existing.output_dir:
+        # Preserve a previously customised export folder.
+        out_dir = existing.output_dir
+    else:
+        out_dir = resolve_output_dir(input_path, output_root)
     now = time.time()
     project = ProjectData(
         id=pid,
