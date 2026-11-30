@@ -310,6 +310,198 @@ def decode_cbg(path: Path) -> Image.Image:
     return _pixels_to_image(pixels, header.width, header.height, header.bpp)
 
 
+def _write_integer(out: bytearray, value: int) -> None:
+    """Write a 7-bits-per-byte LSB-first varint (inverse of _read_integer)."""
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            break
+
+
+def _image_to_pixels(image: Image.Image, bpp: int) -> bytes:
+    if bpp == 8:
+        arr = np.asarray(image.convert("L"), dtype=np.uint8)
+        return arr.tobytes()
+    if bpp == 16:
+        rgb = np.asarray(image.convert("RGB"), dtype=np.uint16)
+        r = (rgb[:, :, 0] >> 3) & 0x1F
+        g = (rgb[:, :, 1] >> 2) & 0x3F
+        b = (rgb[:, :, 2] >> 3) & 0x1F
+        packed = ((r << 11) | (g << 5) | b).astype("<u2")
+        return packed.tobytes()
+    if bpp == 24:
+        rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        return np.ascontiguousarray(rgb[:, :, ::-1]).tobytes()
+    rgba = np.asarray(image.convert("RGBA"), dtype=np.uint8)
+    return np.ascontiguousarray(rgba[:, :, [2, 1, 0, 3]]).tobytes()
+
+
+def _forward_average_sampling(
+    pixels: bytes, width: int, height: int, ps: int
+) -> bytes:
+    """Exact inverse of _reverse_average_sampling."""
+    orig = np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, ps)
+    orig_i16 = orig.astype(np.int16)
+    delta = np.empty_like(orig)
+
+    delta[0, 0] = orig[0, 0]
+    if width > 1:
+        delta[0, 1:] = ((orig_i16[0, 1:] - orig_i16[0, :-1]) & 0xFF).astype(np.uint8)
+    if height > 1:
+        delta[1:, 0] = ((orig_i16[1:, 0] - orig_i16[:-1, 0]) & 0xFF).astype(np.uint8)
+        if width > 1:
+            avg = (orig_i16[1:, :-1] + orig_i16[:-1, 1:]) >> 1
+            delta[1:, 1:] = ((orig_i16[1:, 1:] - avg) & 0xFF).astype(np.uint8)
+
+    return delta.tobytes()
+
+
+def _pack_zeros(data: bytes) -> bytes:
+    """Zero-RLE packer (exact inverse of _unpack_zeros)."""
+    arr = np.frombuffer(data, dtype=np.uint8)
+    n = len(arr)
+    if n == 0:
+        return b""
+
+    is_zero = arr == 0
+    # Find run boundaries where is_zero changes
+    changes = np.flatnonzero(is_zero[1:] != is_zero[:-1]) + 1
+    starts = np.concatenate(([0], changes))
+    ends = np.concatenate((changes, [n]))
+
+    out = bytearray()
+    expect_zero = False
+    for s, e in zip(starts.tolist(), ends.tolist()):
+        run_is_zero = bool(is_zero[s])
+        if run_is_zero != expect_zero:
+            # Emit an empty run of the expected kind to flip state
+            _write_integer(out, 0)
+            expect_zero = not expect_zero
+        count = e - s
+        _write_integer(out, count)
+        if not expect_zero:
+            out.extend(data[s:e])
+        expect_zero = not expect_zero
+
+    return bytes(out)
+
+
+def _build_huffman_codes(tree: _HuffmanTree) -> List[Tuple[int, int]]:
+    codes: List[Tuple[int, int]] = [(0, 0)] * 256
+    root = len(tree.left) - 1
+    stack = [(root, 0, 0)]
+    while stack:
+        node, bits, length = stack.pop()
+        if node < 0:
+            continue
+        if not tree.is_parent[node]:
+            if node < 256:
+                codes[node] = (bits, max(1, length))
+        else:
+            stack.append((tree.right[node], (bits << 1) | 1, length + 1))
+            stack.append((tree.left[node], bits << 1, length + 1))
+    return codes
+
+
+def _huffman_compress(packed: bytes) -> Tuple[List[int], bytes]:
+    counts = np.bincount(np.frombuffer(packed, dtype=np.uint8), minlength=256)
+    weights = counts.tolist()
+
+    nonzero = [i for i, w in enumerate(weights) if w > 0]
+    if len(nonzero) == 0:
+        weights[0] = 1
+        weights[1] = 1
+    elif len(nonzero) == 1:
+        other = 1 if nonzero[0] == 0 else 0
+        weights[other] = 1
+
+    tree = _HuffmanTree(weights)
+    codes = _build_huffman_codes(tree)
+
+    out = bytearray()
+    bit_buf = 0
+    bit_cnt = 0
+    for b in packed:
+        code, clen = codes[b]
+        bit_buf = (bit_buf << clen) | code
+        bit_cnt += clen
+        while bit_cnt >= 8:
+            bit_cnt -= 8
+            out.append((bit_buf >> bit_cnt) & 0xFF)
+            bit_buf &= (1 << bit_cnt) - 1
+
+    if bit_cnt > 0:
+        out.append((bit_buf << (8 - bit_cnt)) & 0xFF)
+
+    return weights, bytes(out)
+
+
+def encode_cbg(
+    image: Image.Image,
+    dest_path: Path,
+    bpp: Optional[int] = None,
+    key: int = 0x12345678,
+) -> None:
+    """Encode a PIL Image into a BGI/Ethornell CompressedBG v1 binary file."""
+    if bpp is None:
+        if image.mode == "L":
+            bpp = 8
+        elif image.mode in ("RGBA", "LA"):
+            bpp = 32
+        else:
+            bpp = 24
+    if bpp not in (8, 16, 24, 32):
+        raise CbgError(f"不支持的 CompressedBG 位深: {bpp}")
+
+    width, height = image.size
+    ps = bpp // 8
+    raw_pixels = _image_to_pixels(image, bpp)
+    sampled = _forward_average_sampling(raw_pixels, width, height, ps)
+    packed = _pack_zeros(sampled)
+    weights, huffman_stream = _huffman_compress(packed)
+
+    plain_weights = bytearray()
+    for w in weights:
+        _write_integer(plain_weights, w)
+
+    checksum = 0
+    check_xor = 0
+    enc_weights = bytearray(len(plain_weights))
+    cur_key = key & _U32
+    for i, val in enumerate(plain_weights):
+        checksum = (checksum + val) & 0xFF
+        check_xor ^= val
+        cur_key, key_byte = _update_key(cur_key)
+        enc_weights[i] = (val + key_byte) & 0xFF
+
+    header = bytearray(HEADER_SIZE)
+    header[0 : len(CBG_MAGIC)] = CBG_MAGIC
+    header[len(CBG_MAGIC)] = 0
+    struct.pack_into("<HHI", header, 0x10, width, height, bpp)
+    struct.pack_into(
+        "<IIIBBH",
+        header,
+        0x20,
+        len(packed),
+        key & _U32,
+        len(enc_weights),
+        checksum,
+        check_xor,
+        1,
+    )
+
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "wb") as fh:
+        fh.write(header)
+        fh.write(enc_weights)
+        fh.write(huffman_stream)
+
+
 def probe(path: Path) -> Optional[Tuple[str, int, int]]:
     """Return (format, width, height) if this is a CBG file, else None."""
     try:

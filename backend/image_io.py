@@ -1,8 +1,8 @@
 """Image loading helpers shared by the backend.
 
-Adds content-based detection for extensionless images (notably BGI/Ethornell
-``CompressedBG`` files) and transparent decoding/caching for formats Pillow
-cannot read by itself.
+Adds content-based detection for extensionless images and transparent
+decoding/caching for game-engine proprietary formats Pillow cannot read
+by itself (CBG, TLG5/TLG0, RPGMV/PNG_).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Optional, Tuple
 
 from PIL import Image
 
-from backend import cbg
+from backend import codecs
 from backend.config import DATA_DIR
 
 SUPPORTED_EXTS = {
@@ -28,6 +28,11 @@ SUPPORTED_EXTS = {
     ".tif",
     ".tiff",
     ".gif",
+    ".tga",
+    ".cbg",
+    ".tlg",
+    ".rpgmvp",
+    ".png_",
 }
 
 _EXT_FORMATS = {
@@ -39,14 +44,19 @@ _EXT_FORMATS = {
     ".tif": "TIFF",
     ".tiff": "TIFF",
     ".gif": "GIF",
+    ".tga": "TGA",
     ".cbg": "CBG",
+    ".tlg": "TLG5",
+    ".rpgmvp": "RPGMV",
+    ".png_": "RPGMV",
 }
 
 
 def sniff_format(header: bytes) -> Optional[str]:
     """Guess an image format from its magic bytes."""
-    if cbg.is_cbg_header(header):
-        return "CBG"
+    custom_fmt = codecs.sniff_custom_format(header)
+    if custom_fmt:
+        return custom_fmt
     if header.startswith(b"\x89PNG\r\n\x1a\n"):
         return "PNG"
     if header.startswith(b"\xff\xd8\xff"):
@@ -80,9 +90,8 @@ def is_supported_image(path: Path) -> bool:
 def probe_image(path: Path) -> Optional[Tuple[str, int, int]]:
     """Return (format, width, height) or None when the file is not readable."""
     fmt = sniff_format(_read_magic(path))
-    if fmt == "CBG":
-        info = cbg.probe(path)
-        return info
+    if fmt in codecs.CUSTOM_FORMATS:
+        return codecs.probe_custom(path, fmt)
 
     try:
         with Image.open(path) as im:
@@ -92,22 +101,22 @@ def probe_image(path: Path) -> Optional[Tuple[str, int, int]]:
         return None
 
 
-# ---------------- CompressedBG cache ----------------
+# ---------------- Proprietary format decoded PNG cache ----------------
 
 _cache_lock = threading.Lock()
 
 
 def _cache_dir() -> Path:
-    path = DATA_DIR / "cache" / "cbg"
+    path = DATA_DIR / "cache" / "decoded"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-def cbg_png_cache(path: Path) -> Path:
-    """Decode a CBG file to a cached PNG (lossless) and return its path."""
+def decoded_png_cache(path: Path, fmt: str) -> Path:
+    """Decode a proprietary engine image to a cached lossless PNG and return its path."""
     path = Path(path)
     stat = path.stat()
-    key_src = f"{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}".encode("utf-8")
+    key_src = f"{fmt}|{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}".encode("utf-8")
     key = hashlib.sha1(key_src).hexdigest()
     dest = _cache_dir() / f"{key}.png"
     if dest.exists():
@@ -116,7 +125,7 @@ def cbg_png_cache(path: Path) -> Path:
     with _cache_lock:
         if dest.exists():
             return dest
-        image = cbg.decode_cbg(path)
+        image = codecs.decode_custom(path, fmt)
         try:
             tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
             image.save(tmp, format="PNG")
@@ -126,23 +135,45 @@ def cbg_png_cache(path: Path) -> Path:
     return dest
 
 
+def custom_format_of(path: Path) -> Optional[str]:
+    return codecs.sniff_custom_format(_read_magic(Path(path)))
+
+
 def is_cbg_image(path: Path) -> bool:
-    return cbg.is_cbg_file(Path(path))
+    return custom_format_of(path) == "CBG"
 
 
 def open_image(path: Path) -> Image.Image:
-    """Pillow-compatible opener that transparently handles CBG files."""
+    """Pillow-compatible opener that transparently handles proprietary engine formats."""
     path = Path(path)
-    if is_cbg_image(path):
-        return Image.open(cbg_png_cache(path))
+    custom_fmt = custom_format_of(path)
+    if custom_fmt:
+        return Image.open(decoded_png_cache(path, custom_fmt))
     return Image.open(path)
 
 
 def preview_asset(path: Path) -> Tuple[Path, str]:
     """Return a browser-readable file path and media type for the image."""
     path = Path(path)
-    if is_cbg_image(path):
-        return cbg_png_cache(path), "image/png"
+    custom_fmt = custom_format_of(path)
+    if custom_fmt:
+        return decoded_png_cache(path, custom_fmt), "image/png"
+
+    # TGA is not natively displayed by browsers; serve via PNG cache if needed
+    if path.suffix.lower() == ".tga":
+        stat = path.stat()
+        key = hashlib.sha1(
+            f"TGA|{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}".encode("utf-8")
+        ).hexdigest()
+        dest = _cache_dir() / f"{key}.png"
+        if not dest.exists():
+            with _cache_lock:
+                if not dest.exists():
+                    with Image.open(path) as im:
+                        tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
+                        im.save(tmp, format="PNG")
+                        os.replace(tmp, dest)
+        return dest, "image/png"
 
     media_type = mimetypes.guess_type(path.name)[0]
     if not media_type or not media_type.startswith("image/"):

@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from backend import image_io
+from backend import codecs, image_io
 from backend.models import BoxItem, ImageItem
 from backend.project_store import candidates_dir, mask_path
 
@@ -336,17 +336,26 @@ def save_in_original_format(
     dest_path: Path,
 ) -> None:
     """
-    Save the composited image strictly preserving the original image format and filename.
+    Save the composited image strictly preserving the original image format and filename
+    (including extensionless files and supported proprietary engine formats).
     """
     dest_path.parent.mkdir(parents=True, exist_ok=True)
+    orig_p = Path(original_path)
+
+    # 1. Proprietary engine formats with native lossless re-encoders (CBG / TLG5 / TLG0 / RPGMV)
+    custom_fmt = image_io.custom_format_of(orig_p)
+    if custom_fmt:
+        codecs.encode_custom(composited, custom_fmt, dest_path, original_path=orig_p)
+        return
+
     ext = dest_path.suffix.lower()
 
     icc_profile = None
     exif_bytes = None
     orig_format = None
     try:
-        sniffed = image_io.sniff_format(image_io._read_magic(Path(original_path)))
-        with image_io.open_image(original_path) as orig:
+        sniffed = image_io.sniff_format(image_io._read_magic(orig_p))
+        with image_io.open_image(orig_p) as orig:
             orig_format = (orig.format or sniffed or "").upper() or None
             icc_profile = orig.info.get("icc_profile")
             exif_bytes = orig.info.get("exif")
@@ -357,9 +366,9 @@ def save_in_original_format(
     if icc_profile:
         save_kwargs["icc_profile"] = icc_profile
 
-    # Resolve target format: prefer destination extension when present,
-    # otherwise fall back to the original sniffed/detected format (keeping
-    # extensionless filenames intact for repacking).
+    # 2. Standard formats: prefer destination extension when present,
+    #    otherwise fall back to original sniffed/detected format (keeping
+    #    extensionless filenames intact for repacking).
     if ext in (".jpg", ".jpeg") or (not ext and orig_format == "JPEG"):
         rgb = composited.convert("RGB")
         if exif_bytes and orig_format == "JPEG":
@@ -375,6 +384,8 @@ def save_in_original_format(
         composited.save(dest_path, format="TIFF", **save_kwargs)
     elif ext == ".gif" or (not ext and orig_format == "GIF"):
         composited.save(dest_path, format="GIF")
+    elif ext == ".tga" or (not ext and orig_format == "TGA"):
+        composited.save(dest_path, format="TGA")
     else:
-        # Default PNG (lossless, preserves RGBA if present; also used for CBG)
+        # Default PNG (lossless, preserves RGBA if present)
         composited.save(dest_path, format="PNG", **save_kwargs)
