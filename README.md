@@ -23,19 +23,45 @@
    - **复核与重生成**：不满意时可标记「需复核」并写备注，或直接在复核页修改参数「追加生成 / 清空重生成 / 返回重框」。
 5. **原格式批量导出**
    - 默认导出到 `output/<输入文件夹名>`，也可在导入时或导出页指定任意输出文件夹。
-   - 严格保持原文件名与原格式（自动将 NovelAI 返回的 PNG 合成后转为 `.jpg` / `.webp` / `.png` / `.bmp` / `.tiff` 等原格式）；无扩展名的 `CompressedBG` 等特殊格式会输出为同名 `.png`。
+   - 严格保持原文件名（**无后缀图片导出后仍保持无后缀，方便直接封包**）与原图像格式（自动按原图格式写出 PNG / JPEG / WEBP / BMP / TIFF / GIF；无扩展名的 `CompressedBG` 将以无后缀 PNG 数据写出）。
+6. **全局任务监控与自定义外观**
+   - 右上角提供全局悬浮任务进度与报错抽屉，无论在标注页、批量页还是复核页触发生成，均可实时查看进度与错误详情。
+   - 点击顶栏 **🎨 背景** 可上传自定义页面背景图，并实时调节背景透明度与模糊度。
 
-## 快速启动
+## 安装
 
 环境要求：**Python 3.9+**（Windows 安装 Python 时请勾选 `Add Python to PATH`）。
 
-- **Windows**：直接双击运行 `start.bat`（或在命令行执行 `start.bat`）
-- **macOS / Linux**：
+- **方式一：默认自动安装（`pip`）**
+  直接双击 `start.bat`（Windows）或运行 `./start.sh`（macOS / Linux）。当项目目录下不存在 `.venv` 时，启动脚本会自动通过 `python -m venv .venv` 和 `pip` 安装 `requirements.txt` 中的依赖。
+- **方式二：使用 `uv` 自定义安装（推荐，速度更快）**
+  提前用 `uv` 在项目根目录创建 `.venv` 并安装依赖，之后运行 `start.bat` / `./start.sh` 会直接复用该环境：
   ```bash
-  ./start.sh
+  uv venv .venv
+  uv pip install -r requirements.txt
+  ```
+- **方式三：使用 `conda` 或其他虚拟环境**
+  在自定义环境中安装依赖后，直接通过 `uvicorn` 启动即可：
+  ```bash
+  conda create -n webwuma python=3.11 -y
+  conda activate webwuma
+  pip install -r requirements.txt
   ```
 
-首次启动会自动创建 `.venv` 并安装依赖，随后自动打开 `http://127.0.0.1:8765`。
+## 快速启动
+
+- **使用项目内置 `.venv`（默认 `pip` 或 `uv` 安装）**：
+  - **Windows**：直接双击运行 `start.bat`（或在命令行执行 `start.bat`）
+  - **macOS / Linux**：
+    ```bash
+    ./start.sh
+    ```
+- **使用已激活的 `conda` / 其他虚拟环境**：
+  ```bash
+  python -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
+  ```
+
+启动后在浏览器访问 `http://127.0.0.1:8765`（使用启动脚本时会自动打开浏览器）。
 
 首次使用请点击右上角 **⚙ 设置**，填写你的 **API 节点地址**（官方保持默认即可）、**API Token**（以及可选的 HTTP/SOCKS 代理地址，如 `http://127.0.0.1:7890`）。
 
